@@ -1,11 +1,12 @@
 # openwrt-Cqcfe-Campus-network
 
 > 🌐 面向 OpenWrt 的校园网自动登录 LuCI 插件
-> 🏫 默认适配重庆财经（CQCFE）校园网门户，兼容 `dr.com / eportal` 体系
+> 🏫 仅适配重庆财经职业学院（CQCFE）校园网门户
+> 🛡️ 全程稳网不摸鱼₍ᐢ.ˬ.ᐢ₎♡~守护你的快乐冲浪
 > 📦 提供源码与可直接安装的 `ipk` 发行包
 > 🧭 支持 Web 管理页面、掉线自动重登、工作日静默、节假日识别
 
-> ✅ 适用于 `dr.com / eportal` 体系的校园网认证环境
+> ✅ 仅适用于重庆财经职业学院 `dr.com / eportal` 认证环境，不再提供其他学校/校区适配项
 
 ## ✨ 项目作用
 
@@ -18,12 +19,10 @@
 - 🏖️ **节假日智能判断**：仅在**工作日**执行静默策略，节假日 / 休息日不静默，全天保持检测
 - ⚡ **低资源占用**：面向 128MB 内存 / 小容量存储的路由器做了缓存与原子写入优化
 
-适用范围：
+适配范围：
 
-- `dr.com` 校园网系统
-- `eportal` 风格门户认证系统
-- 典型接口路径包含 `/eportal/portal/login`、`/eportal/portal/online_list`
-- 需要 `program_index`、`page_index`、`wlan_user_ip`、`wlan_user_mac` 等参数的认证环境
+- 重庆财经职业学院 `dr.com / eportal` 门户
+- 认证网关、接口路径、`program_index` / `page_index`、加密方式等均已固定内置，不对外开放配置
 
 ## 🧠 工作原理
 
@@ -46,7 +45,7 @@
 - 登录接口为 `GET + JSONP`
 - 登录入口通常是 `/eportal/portal/login`
 - 在线状态查询接口通常是 `/eportal/portal/online_list`
-- 默认网关：`http://login.cqcfe.com:801`（重庆财经）
+- 认证网关：`http://login.cqcfe.com:801`（固定内置）
 - 登录关键参数：`user_account`、`user_password`、`wlan_user_ip`、`wlan_user_ipv6`、`wlan_user_mac`、`program_index`、`page_index`、`login_method`、`terminal_type`、`lang`、`jsVersion`
 
 ### 自动识别终端身份
@@ -112,26 +111,13 @@ make package/luci-app-campus-portal/compile V=s
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `gateway` | `http://login.cqcfe.com:801` | 认证网关（默认重庆财经） |
-| `account_prefix` | `,0,` | 登录时拼接到账号前的固定前缀 |
-| `silent_enabled` | `1` | 是否启用工作日静默时段 |
-| `silent_start` | `00:00` | 静默时段开始时间 |
-| `silent_end` | `05:00` | 静默时段结束时间 |
-| `silent_sleep` | `60` | 静默时段内的休眠间隔（秒） |
-| `holiday_enabled` | `1` | 是否启用在线节假日识别 |
-| `holiday_api` | `https://timor.tech/api/holiday/info` | 节假日查询接口 |
-| `holiday_list` | 空 | 手动节假日列表（逗号分隔，支持 `YYYY-MM-DD` 或 `MM-DD`） |
-| `workday_list` | 空 | 手动补班日列表（逗号分隔） |
-| `max_retry` | `10` | 连续失败上限，达到后进入冷却 |
-| `retry_cooldown` | `1800` | 达到失败上限后的冷却时间（秒） |
-| `backoff_max` | `300` | 渐进退避的间隔上限（秒） |
-| `auto_recover` | `1` | 是否启用链路自愈（门户持续不可达时自动重连上行网络） |
-| `recover_after` | `6` | 连续检测到门户不可达多少次后触发一次自愈 |
-| `recover_cooldown` | `120` | 两次自愈动作之间的最小间隔（秒） |
-| `recover_wait` | `8` | 执行自愈动作后等待链路恢复的秒数 |
-| `recover_iface` | 空 | 需要 `renew`/`ifup` 的逻辑接口名（如 `wwan`），留空自动识别 |
+| `enabled` | `1` | 是否执行检测与自动登录 |
+| `account` | 空 | 校园网账号（学号） |
+| `password` | 空 | 校园网密码 |
 
-静默时段仅在判定当天为**工作日**时生效，判定优先级为：手动补班日列表 > 手动节假日列表 > 在线接口 > 周六/周日兜底。时段归属以「时段所属日期」为准（例如周二凌晨 `00:00-05:00` 属于周二；周五晚 12 点后属于周六，休息日不静默）。
+除以上三项外，其余参数均为重庆财经职业学院现网固定值，已写入守护脚本，不再提供配置入口。
+
+静默时段（工作日 `00:00-05:00`）固定生效，是否工作日优先使用在线节假日接口判断，接口不可用时回退到周六/周日判断。时段归属以「时段所属日期」为准（例如周二凌晨 `00:00-05:00` 属于周二；周五晚 12 点后属于周六，休息日不静默）。
 
 ## 🖥️ LuCI 页面功能
 
@@ -143,9 +129,23 @@ make package/luci-app-campus-portal/compile V=s
 - 🧭 自动识别接口与终端 IPv4 / MAC
 - 📝 最近 5 次成功登录记录
 - 📄 最近日志
-- 👤 账号 / 🔑 密码输入与保存
+- ⚙️ 仅提供「启用守护进程 / 账号 / 密码」三个设置项
 
 ## 🩹 更新记录
+
+### v1.3.0
+
+- 项目定位调整为**仅适配重庆财经职业学院**，不再提供其他学校/校区适配能力
+- 移除网关地址、接口路径、`program_index` / `page_index`、账号前缀、参数加密、终端 IP/MAC、登录方式、语言、`jsVersion` 等门户适配配置，全部改为内置固定值
+- 移除静默时段、节假日、重试退避、链路自愈等运行调优配置，保留默认行为
+- LuCI 页面仅保留「启用守护进程」「账号」「密码」三个设置项，状态展示与日志保持不变
+
+### v1.2.1
+
+- 修复门户升级后「解密请求参数方法出现异常」导致认证全部失败的问题：按新版 eportal 规则对 `online_list` / `login` 的全部参数做异或加密（密钥由终端 IPv4 推导），并附加 `encrypt=1`
+- 修正 MAC 探测：`tr -d ':-'` 在 BusyBox 下会被误判为字符区间，导致 MAC 带冒号且未大写；改为逐项删除并统一为 12 位大写十六进制
+- 调整身份识别与 MAC 规范化顺序，确保自动探测到的 MAC 也会被规范化
+- 新增配置项 `data_encrypt`（默认开启），兼容仍使用明文参数的老式门户
 
 ### v1.0.0-2
 

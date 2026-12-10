@@ -39,7 +39,7 @@ get_iface_mac() {
 
 	[ -r "/sys/class/net/$iface/address" ] || return 0
 
-	tr '[:lower:]' '[:upper:]' <"/sys/class/net/$iface/address" | tr -d ':-\r\n'
+	tr 'a-z' 'A-Z' <"/sys/class/net/$iface/address" | tr -d ':' | tr -d '-' | tr -d '\r\n'
 }
 
 load_network_candidates() {

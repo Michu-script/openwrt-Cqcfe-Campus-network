@@ -16,6 +16,7 @@ IDENTITY_CACHE_FILE="/tmp/campus_portal_identity.cache"
 IDENTITY_TTL="60"
 
 ENABLED=1
+# 重庆财经职业学院门户固定参数，不再提供配置入口
 GATEWAY="http://login.cqcfe.com:801"
 LOGIN_API_PATH="/eportal/portal/login"
 ONLINE_API_PATH="/eportal/portal/online_list"
@@ -42,8 +43,6 @@ SILENT_SLEEP="60"
 
 HOLIDAY_ENABLED=1
 HOLIDAY_API="https://timor.tech/api/holiday/info"
-HOLIDAY_LIST=""
-WORKDAY_LIST=""
 
 MAX_RETRY="10"
 RETRY_COOLDOWN="1800"
@@ -99,23 +98,6 @@ now_human() {
 	date "+%Y-%m-%d %H:%M:%S"
 }
 
-sanitize_int() {
-	local value="$1"
-	local fallback="$2"
-	case "$value" in
-	''|*[!0-9]*)
-		echo "$fallback"
-		;;
-	*)
-		if [ "$value" -gt 0 ]; then
-			echo "$value"
-		else
-			echo "$fallback"
-		fi
-		;;
-	esac
-}
-
 mask_account() {
 	local acc="$1"
 	local len
@@ -156,6 +138,61 @@ extract_jsonp() {
 	printf '%s' "$body"
 }
 
+# eportal 新版门户对 eportal/portal/* 接口参数做异或加密：
+# key = 终端 IPv4 各字符 ASCII 值异或；每个字节与 key 异或后输出两位十六进制。
+portal_crypt_key() {
+	LC_ALL=C awk -v ip="$1" '
+	function xor8(a, b,   r, i, abit, bbit) {
+		r = 0
+		for (i = 0; i < 8; i++) {
+			abit = a % 2
+			bbit = b % 2
+			if (abit != bbit) r += 2 ^ i
+			a = (a - abit) / 2
+			b = (b - bbit) / 2
+		}
+		return r
+	}
+	BEGIN {
+		for (i = 32; i < 127; i++) ord[sprintf("%c", i)] = i
+		k = 0
+		for (i = 1; i <= length(ip); i++) {
+			c = substr(ip, i, 1)
+			k = xor8(k, (c in ord) ? ord[c] : 0)
+		}
+		printf "%d", k
+	}'
+}
+
+encrypt_field() {
+	local value="$1"
+	local key="$2"
+
+	[ -n "$value" ] || { printf ''; return 0; }
+
+	LC_ALL=C awk -v v="$value" -v key="$key" '
+	function xor8(a, b,   r, i, abit, bbit) {
+		r = 0
+		for (i = 0; i < 8; i++) {
+			abit = a % 2
+			bbit = b % 2
+			if (abit != bbit) r += 2 ^ i
+			a = (a - abit) / 2
+			b = (b - bbit) / 2
+		}
+		return r
+	}
+	BEGIN {
+		for (i = 32; i < 127; i++) ord[sprintf("%c", i)] = i
+		out = ""
+		for (i = 1; i <= length(v); i++) {
+			c = substr(v, i, 1)
+			out = out sprintf("%02x", xor8((c in ord) ? ord[c] : 63, key))
+		}
+		printf "%s", out
+	}'
+}
+
 is_success_json() {
 	local json="$1"
 	printf '%s' "$json" | grep -Eq '"result"[[:space:]]*:[[:space:]]*(1|"ok")|"code"[[:space:]]*:[[:space:]]*(1|"ok")'
@@ -167,10 +204,7 @@ is_online_json() {
 }
 
 is_empty_client_ip() {
-	case "$1" in
-	''|'10.25.57.76') return 0 ;;
-	*) return 1 ;;
-	esac
+	[ -z "$1" ]
 }
 
 is_empty_client_mac() {
@@ -189,20 +223,6 @@ extract_ping_target() {
 
 	[ -n "$target" ] || target="cn.bing.com"
 	printf '%s' "$target"
-}
-
-in_list() {
-	local needle="$1"
-	local list="$2"
-	local item
-
-	[ -n "$list" ] || return 1
-
-	for item in $(printf '%s' "$list" | tr ',;' '  '); do
-		[ "$item" = "$needle" ] && return 0
-	done
-
-	return 1
 }
 
 hm_to_min() {
@@ -246,9 +266,6 @@ day_type_of() {
 	local d="$1"
 	local dow="$2"
 	local t=""
-
-	in_list "$d" "$WORKDAY_LIST" && { printf '1'; return 0; }
-	in_list "$d" "$HOLIDAY_LIST" && { printf '0'; return 0; }
 
 	t="$(fetch_day_type "$d")"
 	case "$t" in
@@ -472,63 +489,16 @@ load_cfg() {
 	config_load campus_portal || return 1
 
 	config_get_bool ENABLED main enabled 1
-	config_get GATEWAY main gateway "http://login.cqcfe.com:801"
-	config_get LOGIN_API_PATH main login_api "/eportal/portal/login"
-	config_get ONLINE_API_PATH main online_api "/eportal/portal/online_list"
 	config_get ACCOUNT main account ""
 	config_get PASSWORD main password ""
-	config_get ACCOUNT_PREFIX main account_prefix ",0,"
-	config_get CLIENT_IP main client_ip ""
-	config_get CLIENT_IPV6 main client_ipv6 ""
-	config_get CLIENT_MAC main client_mac ""
-	config_get PROGRAM_INDEX main program_index "ncVFE21678594699"
-	config_get PAGE_INDEX main page_index "E9c9Ye1683864938"
-	config_get LOGIN_METHOD main login_method "1"
-	config_get TERMINAL_TYPE main terminal_type "1"
-	config_get LANG_CODE main lang "zh-cn"
-	config_get JS_VERSION main js_version "4.2.1"
-	config_get CHECK_URL main check_url "cn.bing.com"
-	config_get CHECK_TIMEOUT main check_timeout "5"
-	config_get CHECK_INTERVAL main check_interval "5"
-
-	config_get_bool SILENT_ENABLED main silent_enabled 1
-	config_get SILENT_START main silent_start "00:00"
-	config_get SILENT_END main silent_end "05:00"
-	config_get SILENT_SLEEP main silent_sleep "60"
-
-	config_get_bool HOLIDAY_ENABLED main holiday_enabled 1
-	config_get HOLIDAY_API main holiday_api "https://timor.tech/api/holiday/info"
-	config_get HOLIDAY_LIST main holiday_list ""
-	config_get WORKDAY_LIST main workday_list ""
-
-	config_get MAX_RETRY main max_retry "10"
-	config_get RETRY_COOLDOWN main retry_cooldown "1800"
-	config_get BACKOFF_MAX main backoff_max "300"
-
-	config_get_bool AUTO_RECOVER main auto_recover 1
-	config_get RECOVER_AFTER main recover_after "6"
-	config_get RECOVER_COOLDOWN main recover_cooldown "120"
-	config_get RECOVER_WAIT main recover_wait "8"
-	config_get RECOVER_IFACE main recover_iface ""
 
 	GATEWAY="${GATEWAY%/}"
-	LOGIN_API_PATH="$(normalize_api_path "$LOGIN_API_PATH")"
-	ONLINE_API_PATH="$(normalize_api_path "$ONLINE_API_PATH")"
-	CHECK_TIMEOUT="$(sanitize_int "$CHECK_TIMEOUT" 5)"
-	CHECK_INTERVAL="$(sanitize_int "$CHECK_INTERVAL" 5)"
-	SILENT_SLEEP="$(sanitize_int "$SILENT_SLEEP" 60)"
-	MAX_RETRY="$(sanitize_int "$MAX_RETRY" 10)"
-	RETRY_COOLDOWN="$(sanitize_int "$RETRY_COOLDOWN" 1800)"
-	BACKOFF_MAX="$(sanitize_int "$BACKOFF_MAX" 300)"
-	RECOVER_AFTER="$(sanitize_int "$RECOVER_AFTER" 6)"
-	RECOVER_COOLDOWN="$(sanitize_int "$RECOVER_COOLDOWN" 120)"
-	RECOVER_WAIT="$(sanitize_int "$RECOVER_WAIT" 8)"
 	LAST_CHECK_TARGET="$(extract_ping_target)"
 
-	CLIENT_MAC="$(printf '%s' "$CLIENT_MAC" | tr '[:lower:]' '[:upper:]' | tr -d ':-')"
 	ACCOUNT_MASKED="$(mask_account "$ACCOUNT")"
 
 	refresh_client_identity
+	CLIENT_MAC="$(printf '%s' "$CLIENT_MAC" | tr 'a-z' 'A-Z' | tr -d ':' | tr -d '-' | tr -d ' ')"
 	refresh_day_type
 
 	return 0
@@ -693,6 +663,13 @@ check_portal_online() {
 	local response
 	local json
 	local rc=0
+	local crypt_key=""
+	local send_callback
+	local send_mac
+	local send_ip
+	local send_ipv6
+	local send_js
+	local send_method
 
 	PORTAL_STATE="unknown"
 
@@ -703,17 +680,29 @@ check_portal_online() {
 	ip64="$(printf '%s' "$CLIENT_IP" | base64 | tr -d '\r\n')"
 	ipv664="$(printf '%s' "$CLIENT_IPV6" | base64 | tr -d '\r\n')"
 
+	crypt_key="$(portal_crypt_key "$CLIENT_IP")"
+	send_callback="$(encrypt_field "$callback" "$crypt_key")"
+	send_mac="$(encrypt_field "$CLIENT_MAC" "$crypt_key")"
+	send_ip="$(encrypt_field "$ip64" "$crypt_key")"
+	send_ipv6="$(encrypt_field "$ipv664" "$crypt_key")"
+	send_js="$(encrypt_field "$JS_VERSION" "$crypt_key")"
+	send_method="$(encrypt_field "$LOGIN_METHOD" "$crypt_key")"
+
 	response="$(curl -4 -L -s --get \
 		--connect-timeout "$CHECK_TIMEOUT" \
 		--max-time "$CHECK_TIMEOUT" \
 		"$api" \
-		--data-urlencode "callback=$callback" \
+		--data-urlencode "callback=$send_callback" \
 		--data-urlencode "user_account=" \
-		--data-urlencode "user_password=123" \
-		--data-urlencode "wlan_user_mac=$CLIENT_MAC" \
-		--data-urlencode "wlan_user_ip=$ip64" \
-		--data-urlencode "wlan_user_ipv6=$ipv664" \
-		--data-urlencode "jsVersion=$JS_VERSION" \
+		--data-urlencode "user_password=" \
+		--data-urlencode "wlan_user_mac=$send_mac" \
+		--data-urlencode "wlan_user_ip=$send_ip" \
+		--data-urlencode "wlan_user_ipv6=$send_ipv6" \
+		--data-urlencode "uuid=" \
+		--data-urlencode "login_method=$send_method" \
+		--data-urlencode "wlan_ac_ip=" \
+		--data-urlencode "jsVersion=$send_js" \
+		--data-urlencode "encrypt=1" \
 		--data-urlencode "v=$(date +%s)" 2>/dev/null)"
 	rc=$?
 
@@ -738,6 +727,19 @@ do_portal_login() {
 	local referer
 	local response
 	local json
+	local crypt_key=""
+	local send_callback
+	local send_method
+	local send_account
+	local send_password
+	local send_ip
+	local send_ipv6
+	local send_mac
+	local send_js
+	local send_terminal
+	local send_lang
+	local send_program
+	local send_page
 
 	[ -n "$CLIENT_IP" ] || return 1
 
@@ -746,6 +748,20 @@ do_portal_login() {
 	referer="$(extract_host_root)"
 	[ -z "$referer" ] && referer="$GATEWAY/"
 
+	crypt_key="$(portal_crypt_key "$CLIENT_IP")"
+	send_callback="$(encrypt_field "$callback" "$crypt_key")"
+	send_method="$(encrypt_field "$LOGIN_METHOD" "$crypt_key")"
+	send_account="$(encrypt_field "${ACCOUNT_PREFIX}${ACCOUNT}" "$crypt_key")"
+	send_password="$(encrypt_field "$PASSWORD" "$crypt_key")"
+	send_ip="$(encrypt_field "$CLIENT_IP" "$crypt_key")"
+	send_ipv6="$(encrypt_field "$CLIENT_IPV6" "$crypt_key")"
+	send_mac="$(encrypt_field "$CLIENT_MAC" "$crypt_key")"
+	send_js="$(encrypt_field "$JS_VERSION" "$crypt_key")"
+	send_terminal="$(encrypt_field "$TERMINAL_TYPE" "$crypt_key")"
+	send_lang="$(encrypt_field "$LANG_CODE" "$crypt_key")"
+	send_program="$(encrypt_field "$PROGRAM_INDEX" "$crypt_key")"
+	send_page="$(encrypt_field "$PAGE_INDEX" "$crypt_key")"
+
 	response="$(curl -4 -L -s --get \
 		--connect-timeout "$CHECK_TIMEOUT" \
 		--max-time "$CHECK_TIMEOUT" \
@@ -753,20 +769,21 @@ do_portal_login() {
 		-H "Accept: */*" \
 		-H "User-Agent: openwrt-campus-portal/1.0" \
 		-H "Referer: $referer" \
-		--data-urlencode "callback=$callback" \
-		--data-urlencode "login_method=$LOGIN_METHOD" \
-		--data-urlencode "user_account=${ACCOUNT_PREFIX}${ACCOUNT}" \
-		--data-urlencode "user_password=$PASSWORD" \
-		--data-urlencode "wlan_user_ip=$CLIENT_IP" \
-		--data-urlencode "wlan_user_ipv6=$CLIENT_IPV6" \
-		--data-urlencode "wlan_user_mac=$CLIENT_MAC" \
+		--data-urlencode "callback=$send_callback" \
+		--data-urlencode "login_method=$send_method" \
+		--data-urlencode "user_account=$send_account" \
+		--data-urlencode "user_password=$send_password" \
+		--data-urlencode "wlan_user_ip=$send_ip" \
+		--data-urlencode "wlan_user_ipv6=$send_ipv6" \
+		--data-urlencode "wlan_user_mac=$send_mac" \
 		--data-urlencode "wlan_ac_ip=" \
 		--data-urlencode "wlan_ac_name=" \
-		--data-urlencode "jsVersion=$JS_VERSION" \
-		--data-urlencode "terminal_type=$TERMINAL_TYPE" \
-		--data-urlencode "lang=$LANG_CODE" \
-		--data-urlencode "program_index=$PROGRAM_INDEX" \
-		--data-urlencode "page_index=$PAGE_INDEX" \
+		--data-urlencode "jsVersion=$send_js" \
+		--data-urlencode "terminal_type=$send_terminal" \
+		--data-urlencode "lang=$send_lang" \
+		--data-urlencode "program_index=$send_program" \
+		--data-urlencode "page_index=$send_page" \
+		--data-urlencode "encrypt=1" \
 		--data-urlencode "v=$(date +%s)" 2>/dev/null)"
 
 	[ -z "$response" ] && return 1
